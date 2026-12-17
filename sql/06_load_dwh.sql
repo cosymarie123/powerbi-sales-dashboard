@@ -30,7 +30,7 @@ BEGIN
     SET NOCOUNT ON;
     INSERT INTO dwh.DimProduct (product_id, category_name_english, weight_g)
     SELECT p.product_id,
-           COALESCE(REPLACE(t.product_category_name_english, CHAR(13), ''),   -- bản dịch
+           COALESCE(REPLACE(t.product_category_name_english, CHAR(13), ''),   -- bản dịch tiếng anh
                     NULLIF(p.product_category_name, ''),                      -- dự phòng: tên gốc
                     'unknown'),                                               -- không có danh mục
            TRY_CAST(NULLIF(REPLACE(p.product_weight_g, CHAR(13), ''), '') AS DECIMAL(10,2))
