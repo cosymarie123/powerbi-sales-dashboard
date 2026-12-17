@@ -1,1 +1,122 @@
-# powerbi-sales-dashboard
+# Olist Sales Dashboard
+
+A small end-to-end BI project: raw CSV files go into SQL Server, get checked and reshaped into a star schema with T-SQL, and end up in a Power BI dashboard.
+
+I built it to practice the part of data work I enjoy most, which is getting messy source data into a shape that people can trust and use for reporting. My day job is Oracle EBS (PL/SQL and reporting), so I wanted a project outside of Oracle that uses SQL Server and Power BI.
+
+![Dashboard overview](screenshots/dashboard_overview.png)
+
+## The data
+
+I used the [Brazilian E-Commerce Public Dataset by Olist](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce) from Kaggle. It covers roughly 100k orders placed between 2016 and 2018.
+
+The dataset has 9 files. I used 6 of them:
+
+| File | Rows |
+|---|---|
+| customers | 99,441 |
+| orders | 99,441 |
+| order_items | 112,650 |
+| products | 32,951 |
+| sellers | 3,095 |
+| product_category_name_translation | 71 |
+
+I left out payments, reviews and geolocation. Payments have a different grain (one order can have several payments), and mixing them into the sales table would double count revenue unless I modeled them separately. I may add that later.
+
+The CSV files are not in this repo. Download them from Kaggle and point the load script to your own folder.
+
+## How it works
+
+```
+CSV files  ->  stg schema  ->  quality checks  ->  dwh schema (star)  ->  Power BI
+              (BULK INSERT)      (04 script)        (stored procedures)
+```
+
+1. **Staging.** Every column is loaded as text first, so a bad value never breaks the load. Type conversion happens later, in the warehouse step.
+2. **Checks.** A script runs 17 checks and returns one row per check with an issue count.
+3. **Warehouse.** Stored procedures build one fact table and four dimensions. One procedure, `dwh.usp_Load_All`, rebuilds everything, so it can be re-run safely.
+4. **Power BI.** The report imports the `dwh` tables only and uses DAX measures for all the numbers.
+
+## Star schema
+
+![Star schema](screenshots/star_schema.png)
+
+One row in `FactSales` is one item in one order. I picked that grain first and everything else followed from it.
+
+- `FactSales`: order id, item number, price, freight, order status, plus keys to the four dimensions
+- `DimDate`: one row per day from 2016 to 2018
+- `DimProduct`: product id, English category name, weight
+- `DimCustomer`: one row per real customer
+- `DimSeller`: seller id, city, state
+
+One detail worth knowing: in this dataset `customer_id` is created per order, so the same person can have several. `customer_unique_id` identifies the actual customer, so that is what `DimCustomer` uses. City and state come from the customer's most recent order.
+
+## Data quality
+
+Out of 17 checks, 13 came back clean (no duplicate keys, no orphan foreign keys, no negative prices, no deliveries dated before the purchase). Four found something:
+
+| Issue | Rows | What I did |
+|---|---|---|
+| Products with no category | 610 | Set to `unknown`. I kept them because they still have sales. |
+| Categories missing from the translation table | 13 | Used the original Portuguese name as a fallback |
+| Orders marked `delivered` with no delivery date | 8 | Left as is. The dashboard does not use delivery dates. |
+| Products with no weight | 2 | Left as `NULL`. I did not want to invent a value. |
+
+I also reconciled the load. `order_items` has 112,650 rows and a total price of 13,591,643.70. The fact table has the same row count and the same total, and the Power BI card shows the same figure before any date filter is applied.
+
+## Power BI model and measures
+
+The model has the fact table in the middle and four one-to-many relationships coming from the dimensions. `DimDate` is marked as a date table. Key columns are hidden so report users only see fields that make sense.
+
+Measures live in their own `_Measures` table:
+
+- Total Sales, Total Freight, Total Orders, Items Sold, Customers
+- Avg Order Value
+- Sales LY, Sales YoY %, Sales YTD
+
+"Total Sales" is the item price only. Freight is a separate measure.
+
+## The dashboard
+
+The overview page has four KPI cards, monthly sales by year, top 10 product categories, and top 10 states. Year and category slicers filter everything, and clicking a bar cross-filters the other visuals.
+
+The report is filtered to **January 2017 – August 2018**. There are only a few months of data in 2016, and the dataset stops in the middle of 2018, so year-over-year numbers for those years would be misleading. That filter is why the dashboard shows 13.54M while the raw total is 13.59M.
+
+Customers show as 95K on the dashboard against 96,096 rows in `DimCustomer`. The difference comes from customers whose orders have no item rows, so they never reach the fact table.
+
+## Performance
+
+I ran Performance Analyzer on the overview page. The DAX queries take 12 to 14 ms each, and the slowest visual finished in about 130 ms in total. The model was already small and simple, so I did not do any tuning beyond hiding unused columns. I would rather report that than make up a before and after number.
+
+![Performance Analyzer](screenshots/performance_analyzer.png)
+
+## Run it yourself
+
+You need SQL Server (Express is fine), SSMS and Power BI Desktop.
+
+1. Download the dataset from Kaggle and unzip it somewhere.
+2. Run the scripts in `sql/` in order:
+   - `01_create_database.sql` creates the `OlistDW` database and the `stg` and `dwh` schemas
+   - `02_create_staging.sql` creates the staging tables
+   - `03_load_staging.sql` loads the CSV files. **Change the file paths at the top first.**
+   - `04_data_quality_checks.sql` returns the check results
+   - `05_create_dwh_tables.sql` creates the star schema tables
+   - `06_load_dwh.sql` creates the stored procedures
+3. Run `EXEC dwh.usp_Load_All;` to fill the warehouse.
+4. Open `powerbi/olist_sales.pbix`. If it can't connect, go to Transform data, then Data source settings, and change the server name to your own instance.
+
+If the bulk load fails with "operating system error code 32", a CSV file is probably still open in Excel. Close it and run the script again. The script truncates the staging tables first, so re-running is safe.
+
+## What I would add next
+
+- A `FactPayments` table so payment type and installments can be analyzed without double counting
+- A delivery performance page (late deliveries, average days to deliver)
+- Incremental loading instead of a full rebuild each time
+
+## Tools
+
+SQL Server Express 2025, T-SQL, SSMS, Power BI Desktop, DAX, draw.io, Git
+
+## Contact
+
+Le Kha · [LinkedIn](https://linkedin.com/in/khapytago) · lekha19991999@gmail.com
