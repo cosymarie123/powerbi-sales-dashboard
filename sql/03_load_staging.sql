@@ -5,7 +5,7 @@
 
 USE OlistDW;
 GO
-
+ 
 TRUNCATE TABLE stg.customers;
 TRUNCATE TABLE stg.orders;
 TRUNCATE TABLE stg.order_items;
