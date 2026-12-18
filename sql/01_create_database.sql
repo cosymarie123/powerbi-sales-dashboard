@@ -1,8 +1,9 @@
-CREATE DATABASE OlistDW;
+
+IF DB_ID('OlistDW') IS NULL CREATE DATABASE OlistDW;
 GO
 USE OlistDW;
 GO
-CREATE SCHEMA stg;  
+IF SCHEMA_ID('stg') IS NULL EXEC('CREATE SCHEMA stg');   -- staging (raw data)
 GO
-CREATE SCHEMA dwh;  
+IF SCHEMA_ID('dwh') IS NULL EXEC('CREATE SCHEMA dwh');   -- star schema
 GO

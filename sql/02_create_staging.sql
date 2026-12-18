@@ -1,6 +1,14 @@
 USE OlistDW;
 GO
 
+DROP TABLE IF EXISTS stg.customers;
+DROP TABLE IF EXISTS stg.orders;
+DROP TABLE IF EXISTS stg.order_items;
+DROP TABLE IF EXISTS stg.products;
+DROP TABLE IF EXISTS stg.sellers;
+DROP TABLE IF EXISTS stg.category_translation;
+GO
+
 CREATE TABLE stg.customers (
     customer_id              NVARCHAR(50),
     customer_unique_id       NVARCHAR(50),
@@ -53,3 +61,4 @@ CREATE TABLE stg.category_translation (
     product_category_name         NVARCHAR(100),
     product_category_name_english NVARCHAR(100)
 );
+GO
