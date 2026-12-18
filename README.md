@@ -10,20 +10,20 @@ I built it to practice the part of data work I enjoy most, which is getting mess
 
 I used the [Brazilian E-Commerce Public Dataset by Olist](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce) from Kaggle. It covers roughly 100k orders placed between 2016 and 2018.
 
-The dataset has 9 files. I used 6 of them:
+The dataset has 9 files and I used 6 of them. Those 6 are included in the `archive` folder so the project runs right after cloning:
 
 | File | Rows |
 |---|---|
-| customers | 99,441 |
-| orders | 99,441 |
-| order_items | 112,650 |
-| products | 32,951 |
-| sellers | 3,095 |
-| product_category_name_translation | 71 |
+| olist_customers_dataset.csv | 99,441 |
+| olist_orders_dataset.csv | 99,441 |
+| olist_order_items_dataset.csv | 112,650 |
+| olist_products_dataset.csv | 32,951 |
+| olist_sellers_dataset.csv | 3,095 |
+| product_category_name_translation.csv | 71 |
 
 I left out payments, reviews and geolocation. Payments have a different grain (one order can have several payments), and mixing them into the sales table would double count revenue unless I modeled them separately. I may add that later.
 
-The CSV files are not in this repo. Download them from Kaggle and point the load script to your own folder.
+The data belongs to Olist and is shared on Kaggle under the CC BY-NC-SA 4.0 license, so it is used here for learning only and not for commercial purposes.
 
 ## How it works
 
@@ -92,20 +92,49 @@ I ran Performance Analyzer on the overview page. The DAX queries take 12 to 14 m
 
 ## Run it yourself
 
-You need SQL Server (Express is fine), SSMS and Power BI Desktop.
+You need a local SQL Server instance (Express is fine) with the `sqlcmd` tool, and Power BI Desktop to open the report.
 
-1. Download the dataset from Kaggle and unzip it somewhere.
-2. Run the scripts in `sql/` in order:
-   - `01_create_database.sql` creates the `OlistDW` database and the `stg` and `dwh` schemas
-   - `02_create_staging.sql` creates the staging tables
-   - `03_load_staging.sql` loads the CSV files. **Change the file paths at the top first.**
-   - `04_data_quality_checks.sql` returns the check results
-   - `05_create_dwh_tables.sql` creates the star schema tables
-   - `06_load_dwh.sql` creates the stored procedures
-3. Run `EXEC dwh.usp_Load_All;` to fill the warehouse.
-4. Open `powerbi/olist_sales.pbix`. If it can't connect, go to Transform data, then Data source settings, and change the server name to your own instance.
+**The quick way (Windows)**
 
-If the bulk load fails with "operating system error code 32", a CSV file is probably still open in Excel. Close it and run the script again. The script truncates the staging tables first, so re-running is safe.
+1. Clone the repo. Put it on a plain drive path such as `C:\projects`, not in Desktop or Documents. SQL Server reads the CSV files itself, and its service account often has no access to personal folders.
+2. Open `run_load.bat`. If your instance is not called `localhost\SQLEXPRESS`, change the `SERVER` line at the top.
+3. Double-click `run_load.bat`.
+
+The script finds the `archive` folder next to itself, so there are no paths to edit. It builds the database, loads the CSV files, runs the quality checks and fills the warehouse. At the end it prints the fact table row count and total price. You should see **112650** rows and **13591643.70**.
+
+**Step by step**
+
+If you prefer to run the scripts yourself in SSMS, run the files in `sql/` in this order:
+
+| Script | What it does |
+|---|---|
+| `01_create_database.sql` | Creates the `OlistDW` database and the `stg` and `dwh` schemas |
+| `02_create_staging.sql` | Creates the staging tables |
+| `03_load_staging.sql` | Loads the CSV files. Turn on SQLCMD Mode (Query menu) and set the `DataPath` line at the top to your `archive` folder. |
+| `04_data_quality_checks.sql` | Returns the result of each check |
+| `05_create_dwh_tables.sql` | Creates the star schema tables |
+| `06_load_dwh.sql` | Creates the load procedures |
+
+Then run `EXEC dwh.usp_Load_All;`.
+
+**The report**
+
+Open `powerbi/olist_sales.pbix`. The data is already stored inside the file, so you can look around without a database. To refresh it, go to Transform data, then Data source settings, and point it to your own server.
+
+**If something goes wrong**
+
+- "Operating system error code 5" means SQL Server cannot read the folder. Move the repo to a path like `C:\projects`.
+- "Operating system error code 32" means a CSV file is open in another program. Close it and run the script again. The load truncates the staging tables first, so re-running is safe.
+
+## Repository layout
+
+```
+archive/        the 6 CSV files used by the project
+sql/            scripts 01 to 06
+powerbi/        the Power BI report (olist_sales.pbix)
+screenshots/    star schema, dashboard, performance results
+run_load.bat    builds everything from scratch
+```
 
 ## What I would add next
 
