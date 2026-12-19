@@ -34,7 +34,7 @@ CSV files  ->  stg schema  ->  quality checks  ->  dwh schema (star)  ->  Power 
 
 1. **Staging.** Every column is loaded as text first, so a bad value never breaks the load. Type conversion happens later, in the warehouse step.
 2. **Checks.** A script runs 17 checks and returns one row per check with an issue count.
-3. **Warehouse.** Stored procedures build one fact table and four dimensions. One procedure, `dwh.usp_Load_All`, rebuilds everything, so it can be re-run safely.
+3. **Warehouse.** Stored procedures build one fact table and four dimensions. `dwh.usp_Load_All` rebuilds everything from scratch, and `dwh.usp_Load_Incremental` syncs only the changes (see the Incremental load section).
 4. **Power BI.** The report imports the `dwh` tables only and uses DAX measures for all the numbers.
 
 ## Star schema
@@ -63,6 +63,29 @@ Out of 17 checks, 13 came back clean (no duplicate keys, no orphan foreign keys,
 | Products with no weight | 2 | Left as `NULL`. I did not want to invent a value. |
 
 I also reconciled the load. `order_items` has 112,650 rows and a total price of 13,591,643.70. The fact table has the same row count and the same total, and the Power BI card shows the same figure before any date filter is applied.
+
+## Incremental load
+
+Deleting and reloading everything is fine for 100k rows, but it would not hold up on a bigger system, so I added a second way to load the warehouse: `dwh.usp_Load_Incremental`.
+
+Each table is synced with `MERGE`. New rows are inserted, changed rows are updated, and unchanged rows are left alone. All steps run inside one transaction, so if one fails nothing is changed. Every step writes how many rows it inserted and updated into `dwh.EtlLog`.
+
+The Olist data is static, so to test this I added a `@cutoff` date. It makes the load see only orders up to that date, which looks like data arriving in batches. `08_test_incremental.sql` empties the warehouse and runs six rounds:
+
+| Round | What happened | FactSales inserted | FactSales updated | Dimensions |
+|---|---|---|---|---|
+| 1 | Orders up to 2017-12-31 | 51,234 | 0 | All loaded (1,096 / 32,951 / 96,096 / 3,095) |
+| 2 | Orders up to 2018-06-30 | 47,075 | 0 | 0 changes |
+| 3 | All orders | 14,341 | 0 | 0 changes |
+| 4 | Nothing new | 0 | 0 | 0 changes |
+| 5 | One price changed in staging | 0 | 1 | 0 changes |
+| 6 | Price changed back | 0 | 1 | 0 changes |
+
+Round 4 is the one I care about most. Running the load again with no new data changes nothing, so it is safe to repeat. After round 6 the fact table has 112,650 rows and a total price of 13,591,643.70, the same as the full rebuild.
+
+![ETL log](screenshots/incremental_load_log.png)
+
+Limits: the staging tables are still truncated and reloaded each time, so only the warehouse side is incremental. A real source system would need a way to pick up only changed rows, such as a change date or change tracking.
 
 ## Power BI model and measures
 
@@ -100,7 +123,7 @@ You need a local SQL Server instance (Express is fine) with the `sqlcmd` tool, a
 2. Open `run_load.bat`. If your instance is not called `localhost\SQLEXPRESS`, change the `SERVER` line at the top.
 3. Double-click `run_load.bat`.
 
-The script finds the `archive` folder next to itself, so there are no paths to edit. It builds the database, loads the CSV files, runs the quality checks and fills the warehouse. At the end it prints the fact table row count and total price. You should see **112650** rows and **13591643.70**.
+The script finds the `archive` folder next to itself, so there are no paths to edit. It builds the database, loads the CSV files, runs the quality checks and fills the warehouse with a full rebuild. At the end it prints the fact table row count and total price. You should see **112650** rows and **13591643.70**.
 
 **Step by step**
 
@@ -113,9 +136,11 @@ If you prefer to run the scripts yourself in SSMS, run the files in `sql/` in th
 | `03_load_staging.sql` | Loads the CSV files. Turn on SQLCMD Mode (Query menu) and set the `DataPath` line at the top to your `archive` folder. |
 | `04_data_quality_checks.sql` | Returns the result of each check |
 | `05_create_dwh_tables.sql` | Creates the star schema tables |
-| `06_load_dwh.sql` | Creates the load procedures |
+| `06_load_dwh.sql` | Creates the full load procedures |
+| `07_incremental_load.sql` | Creates the ETL log table and the incremental (MERGE) load procedures |
+| `08_test_incremental.sql` | Optional test of the incremental load. It empties the warehouse first. |
 
-Then run `EXEC dwh.usp_Load_All;`.
+Then run `EXEC dwh.usp_Load_All;` for a full load, or `EXEC dwh.usp_Load_Incremental;` to sync only what changed.
 
 **The report**
 
@@ -130,17 +155,17 @@ Open `powerbi/olist_sales.pbix`. The data is already stored inside the file, so 
 
 ```
 archive/        the 6 CSV files used by the project
-sql/            scripts 01 to 06
+sql/            scripts 01 to 08
 powerbi/        the Power BI report (olist_sales.pbix)
-screenshots/    star schema, dashboard, performance results
+screenshots/    star schema, dashboard, performance and ETL log results
 run_load.bat    builds everything from scratch
 ```
 
 ## What I would add next
 
+- Keep the history when a customer's city or state changes (slowly changing dimension, type 2)
 - A `FactPayments` table so payment type and installments can be analyzed without double counting
 - A delivery performance page (late deliveries, average days to deliver)
-- Incremental loading instead of a full rebuild each time
 
 ## Tools
 
