@@ -46,7 +46,7 @@ One row in `FactSales` is one item in one order. I picked that grain first and e
 - `FactSales`: order id, item number, price, freight, order status, plus keys to the four dimensions
 - `DimDate`: one row per day from 2016 to 2018
 - `DimProduct`: product id, English category name, weight
-- `DimCustomer`: one row per real customer
+- `DimCustomer`: one row per real customer, or one row per version if their city or state changed (see the history section)
 - `DimSeller`: seller id, city, state
 
 One detail worth knowing: in this dataset `customer_id` is created per order, so the same person can have several. `customer_unique_id` identifies the actual customer, so that is what `DimCustomer` uses. City and state come from the customer's most recent order.
@@ -86,6 +86,25 @@ Round 4 is the one I care about most. Running the load again with no new data ch
 ![ETL log](screenshots/incremental_load_log.png)
 
 Limits: the staging tables are still truncated and reloaded each time, so only the warehouse side is incremental. A real source system would need a way to pick up only changed rows, such as a change date or change tracking.
+
+## History of customer changes (SCD type 2)
+
+Until now, if a customer's city or state changed, `DimCustomer` would overwrite it and the old value was lost. Last year's sales would then show up under the new state. I changed the dimension to keep history (a slowly changing dimension, type 2).
+
+When a customer changes, the old row is closed (`valid_to` is set and `is_current` becomes 0) and a new row is added. `FactSales` links each item to the version that was valid on the purchase date, so old orders keep the old state.
+
+Olist has no real changes over time, so I tested it with a simulated one. `10_test_scd2.sql` takes a customer with several orders, moves their latest order to a made-up state `ZZ`, and loads. This is what it produced for one customer:
+
+| customer_key | state | valid_from | valid_to | is_current |
+|---|---|---|---|---|
+| 107 | RJ | 1900-01-01 | 2018-01-13 | 0 |
+| 96097 | ZZ | 2018-01-14 | 9999-12-31 | 1 |
+
+Their order from 2017-07-27 still points to the RJ row and the order from 2018-01-14 points to the ZZ row. Loading again with the same data changes nothing. At the end the script puts staging back and rebuilds the warehouse, so the totals are the same as before: 112,650 rows, 13,591,643.70 and 96,096 customer rows.
+
+![SCD type 2 result](screenshots/scd2_result.png)
+
+Two things worth knowing. Some Olist orders have no item rows (cancelled ones, for example) and never reach the fact table, so the test picks a customer whose latest order has items. My first version of the test did not do that, and it showed the dimension working but not the orders moving to the new version. Also, if real changes ever appear, the `Customers` measure should count `customer_unique_id` instead of `customer_key`, because one person can now have several keys.
 
 ## Power BI model and measures
 
@@ -139,6 +158,8 @@ If you prefer to run the scripts yourself in SSMS, run the files in `sql/` in th
 | `06_load_dwh.sql` | Creates the full load procedures |
 | `07_incremental_load.sql` | Creates the ETL log table and the incremental (MERGE) load procedures |
 | `08_test_incremental.sql` | Optional test of the incremental load. It empties the warehouse first. |
+| `09_scd2_dimcustomer.sql` | Adds history tracking (SCD type 2) to `DimCustomer` and updates the load procedures |
+| `10_test_scd2.sql` | Optional test of the history tracking. It rebuilds the warehouse when it finishes. |
 
 Then run `EXEC dwh.usp_Load_All;` for a full load, or `EXEC dwh.usp_Load_Incremental;` to sync only what changed.
 
@@ -155,15 +176,14 @@ Open `powerbi/olist_sales.pbix`. The data is already stored inside the file, so 
 
 ```
 archive/        the 6 CSV files used by the project
-sql/            scripts 01 to 08
+sql/            scripts 01 to 10
 powerbi/        the Power BI report (olist_sales.pbix)
-screenshots/    star schema, dashboard, performance and ETL log results
+screenshots/    star schema, dashboard, performance, ETL log and SCD results
 run_load.bat    builds everything from scratch
 ```
 
 ## What I would add next
 
-- Keep the history when a customer's city or state changes (slowly changing dimension, type 2)
 - A `FactPayments` table so payment type and installments can be analyzed without double counting
 - A delivery performance page (late deliveries, average days to deliver)
 

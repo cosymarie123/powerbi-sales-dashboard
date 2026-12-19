@@ -12,18 +12,28 @@ GO
 
 DECLARE @uid NVARCHAR(50), @latest_cid NVARCHAR(50), @latest_date DATE, @old_raw NVARCHAR(10);
 
--- A customer with orders on at least two different days
-;WITH x AS (
+-- A customer whose latest order has items, and who has an earlier order with items on an earlier day.
+-- (Some orders in Olist have no item rows, e.g. cancelled ones, and those never reach FactSales.)
+;WITH ord AS (
     SELECT c.customer_unique_id,
-           CAST(TRY_CAST(o.order_purchase_timestamp AS DATETIME2) AS DATE) AS d
+           o.order_id,
+           TRY_CAST(o.order_purchase_timestamp AS DATETIME2) AS ts,
+           CASE WHEN EXISTS (SELECT 1 FROM stg.order_items i WHERE i.order_id = o.order_id)
+                THEN 1 ELSE 0 END AS has_items
     FROM stg.customers c
     JOIN stg.orders o ON o.customer_id = c.customer_id
+), r AS (
+    SELECT *, ROW_NUMBER() OVER (PARTITION BY customer_unique_id ORDER BY ts DESC, order_id DESC) AS rn
+    FROM ord
 )
-SELECT TOP (1) @uid = customer_unique_id
-FROM x
-GROUP BY customer_unique_id
-HAVING COUNT(DISTINCT d) >= 2
-ORDER BY customer_unique_id;
+SELECT TOP (1) @uid = a.customer_unique_id
+FROM r a
+WHERE a.rn = 1 AND a.has_items = 1
+  AND EXISTS (SELECT 1 FROM r b
+              WHERE b.customer_unique_id = a.customer_unique_id
+                AND b.rn > 1 AND b.has_items = 1
+                AND CAST(b.ts AS DATE) < CAST(a.ts AS DATE))
+ORDER BY a.customer_unique_id;
 
 -- Their latest order (the one the dimension reads city and state from)
 SELECT TOP (1) @latest_cid  = c.customer_id,
