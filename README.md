@@ -160,6 +160,14 @@ The report is filtered to **January 2017 – August 2018**. There are only a few
 
 Customers show as 95K on the dashboard against 96,096 rows in `DimCustomer`. The difference comes from customers whose orders have no item rows, so they never reach the fact table.
 
+A second page, **Payments**, shows total paid, number of payments, paid orders and average installments, split by payment type and by number of installments, plus total paid against sales plus freight by month. It has the same date filter. For that period the page shows 15,944,480.57 over 103,520 payments, which matches the same query run in SQL.
+
+![Payments page](screenshots/dashboard_payments.png)
+
+Credit cards are about 74% of the payments (76,537 of 103,520) and about 78% of the money (12.5M of 15.9M). They are also the only type with installments: 3.5 on average, while boleto, voucher and debit card are always 1. Around half of all payments are made in one installment.
+
+There is no product category slicer on this page. A payment belongs to an order and not to an item, so it cannot be filtered by category.
+
 ## Performance
 
 I ran Performance Analyzer on the overview page. The DAX queries take 12 to 14 ms each, and the slowest visual finished in about 130 ms in total. The model was already small and simple, so I did not do any tuning beyond hiding unused columns. I would rather report that than make up a before and after number.
