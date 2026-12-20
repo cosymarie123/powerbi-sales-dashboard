@@ -1,14 +1,14 @@
 # Olist Sales Dashboard
 
-![Dashboard overview](screenshots/dashboard_overview.png)
+![Tổng quan dashboard](screenshots/dashboard_overview.png)
 
 ## The data
 
-I used the [Brazilian E-Commerce Public Dataset by Olist](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce) from Kaggle. It covers roughly 100k orders placed between 2016 and 2018.
+Tôi dùng bộ dữ liệu [Brazilian E-Commerce Public Dataset by Olist](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce) trên Kaggle, gồm khoảng 100 nghìn đơn hàng từ năm 2016 đến 2018.
 
-The dataset has 9 files and I used 7 of them. Those 7 are included in the `archive` folder so the project runs right after cloning:
+Bộ dữ liệu có 9 file, tôi dùng 7 file. Bảy file này nằm sẵn trong thư mục `archive` nên clone về là chạy được:
 
-| File | Rows |
+| File | Số dòng |
 |---|---|
 | olist_customers_dataset.csv | 99,441 |
 | olist_orders_dataset.csv | 99,441 |
@@ -18,213 +18,211 @@ The dataset has 9 files and I used 7 of them. Those 7 are included in the `archi
 | product_category_name_translation.csv | 71 |
 | olist_order_payments_dataset.csv | 103,886 |
 
-I left out reviews and geolocation. Payments are used too, but as a second fact table and not inside the sales table (see the Payments section).
+Tôi bỏ qua reviews và geolocation. Dữ liệu thanh toán vẫn được dùng, nhưng làm thành một bảng Fact thứ hai chứ không gộp vào bảng bán hàng (xem mục Thanh toán).
 
-The data belongs to Olist and is shared on Kaggle under the CC BY-NC-SA 4.0 license, so it is used here for learning only and not for commercial purposes.
+Dữ liệu thuộc về Olist và được chia sẻ trên Kaggle theo giấy phép CC BY-NC-SA 4.0, nên ở đây chỉ dùng để học, không dùng cho mục đích thương mại.
 
 ## How it works
 
 ```
-CSV files  ->  stg schema  ->  quality checks  ->  dwh schema (star)  ->  Power BI
-              (BULK INSERT)      (04 script)        (stored procedures)
+File CSV  ->  schema stg  ->  kiểm tra chất lượng  ->  schema dwh (star)  ->  Power BI
+             (BULK INSERT)      (script 04)           (stored procedure)
 ```
 
-1. **Staging.** Every column is loaded as text first, so a bad value never breaks the load. Type conversion happens later, in the warehouse step.
-2. **Checks.** A script runs 17 checks and returns one row per check with an issue count.
-3. **Warehouse.** Stored procedures build one fact table and four dimensions. `dwh.usp_Load_All` rebuilds everything from scratch, and `dwh.usp_Load_Incremental` syncs only the changes (see the Incremental load section).
-4. **Power BI.** The report imports the `dwh` tables only and uses DAX measures for all the numbers.
+1. **Staging.** Mọi cột được nạp dưới dạng chữ trước, nên một giá trị lỗi không làm hỏng cả lần nạp. Việc ép kiểu dữ liệu được làm sau, ở bước nạp vào warehouse.
+2. **Kiểm tra.** Một script chạy 17 phép kiểm tra và trả về mỗi phép một dòng kèm số dòng có vấn đề.
+3. **Warehouse.** Các stored procedure tạo một bảng Fact và bốn bảng Dim. `dwh.usp_Load_All` dựng lại mọi thứ từ đầu, còn `dwh.usp_Load_Incremental` chỉ đồng bộ phần thay đổi (xem mục Incremental load).
+4. **Power BI.** Báo cáo chỉ import các bảng trong `dwh` và dùng measure DAX cho mọi con số.
 
 ## Star schema
 
 ![Star schema](screenshots/star_schema.png)
 
-One row in `FactSales` is one item in one order. I picked that grain first and everything else followed from it.
+Một dòng trong `FactSales` là một sản phẩm trong một đơn hàng. Tôi chọn mức chi tiết này trước tiên và mọi thứ còn lại đi theo nó.
 
-- `FactSales`: order id, item number, price, freight, order status, plus keys to the four dimensions
-- `DimDate`: one row per day from 2016 to 2018
-- `DimProduct`: product id, English category name, weight
-- `DimCustomer`: one row per real customer, or one row per version if their city or state changed (see the history section)
-- `DimSeller`: seller id, city, state
-- `FactPayments`: one row per payment of an order, sharing `DimDate` and `DimCustomer` with `FactSales` (see the Payments section)
+- `FactSales`: mã đơn, số thứ tự sản phẩm, giá, phí vận chuyển, trạng thái đơn, và khóa tới bốn bảng Dim
+- `DimDate`: mỗi ngày một dòng, từ 2016 đến 2018
+- `DimProduct`: mã sản phẩm, tên danh mục tiếng Anh, cân nặng
+- `DimCustomer`: mỗi khách thật một dòng, hoặc mỗi phiên bản một dòng nếu thành phố hay bang thay đổi (xem mục the history section)
+- `DimSeller`: mã người bán, thành phố, bang
+- `FactPayments`: mỗi lần thanh toán của một đơn hàng một dòng, dùng chung `DimDate` và `DimCustomer` với `FactSales` (xem mục Payments)
 - `DimPaymentType`: credit card, boleto, voucher, debit card
 
-One detail worth knowing: in this dataset `customer_id` is created per order, so the same person can have several. `customer_unique_id` identifies the actual customer, so that is what `DimCustomer` uses. City and state come from the customer's most recent order.
+Một chi tiết đáng biết: trong bộ dữ liệu này `customer_id` được tạo theo từng đơn hàng, nên cùng một người có thể có nhiều `customer_id`. `customer_unique_id` mới xác định khách thật, vì vậy `DimCustomer` dùng cột này. Thành phố và bang lấy từ đơn hàng gần nhất của khách.
 
 ## Data quality
 
-Out of 17 checks, 13 came back clean (no duplicate keys, no orphan foreign keys, no negative prices, no deliveries dated before the purchase). Four found something:
+Trong 17 phép kiểm tra, 13 phép sạch (không trùng khóa, không khóa ngoại mồ côi, không giá âm, không đơn giao hàng trước ngày mua). Bốn phép tìm thấy vấn đề:
 
-| Issue | Rows | What I did |
+| Vấn đề | Số dòng | Cách tôi xử lý |
 |---|---|---|
-| Products with no category | 610 | Set to `unknown`. I kept them because they still have sales. |
-| Categories missing from the translation table | 13 | Used the original Portuguese name as a fallback |
-| Orders marked `delivered` with no delivery date | 8 | Left as is. The dashboard does not use delivery dates. |
-| Products with no weight | 2 | Left as `NULL`. I did not want to invent a value. |
+| Sản phẩm không có danh mục | 610 | Gán `unknown`. Giữ lại vì vẫn có doanh thu. |
+| Danh mục không có trong bảng dịch | 13 | Dùng tên gốc tiếng Bồ Đào Nha làm dự phòng |
+| Đơn `delivered` nhưng không có ngày giao | 8 | Giữ nguyên. Dashboard không dùng ngày giao. |
+| Sản phẩm không có cân nặng | 2 | Để `NULL`. |
 
-I also reconciled the load. `order_items` has 112,650 rows and a total price of 13,591,643.70. The fact table has the same row count and the same total, and the Power BI card shows the same figure before any date filter is applied.
+Tôi cũng đối chiếu kết quả nạp. `order_items` có 112,650 dòng và tổng giá 13,591,643.70. Bảng Fact có cùng số dòng và cùng tổng tiền, và thẻ trong Power BI hiển thị đúng con số này khi chưa áp bộ lọc ngày.
 
 ## Incremental load
 
-Deleting and reloading everything is fine for 100k rows, but it would not hold up on a bigger system, so I added a second way to load the warehouse: `dwh.usp_Load_Incremental`.
+Xóa hết rồi nạp lại ổn với 100 nghìn dòng nhưng sẽ không chịu nổi ở hệ thống lớn hơn, nên tôi thêm một cách nạp thứ hai: `dwh.usp_Load_Incremental`.
 
-Each table is synced with `MERGE`. New rows are inserted, changed rows are updated, and unchanged rows are left alone. All steps run inside one transaction, so if one fails nothing is changed. Every step writes how many rows it inserted and updated into `dwh.EtlLog`.
+Mỗi bảng được đồng bộ bằng `MERGE`. Dòng mới được thêm, dòng thay đổi được cập nhật, dòng không đổi thì giữ nguyên. Mọi bước chạy trong một transaction, nên nếu một bước lỗi thì không có gì bị thay đổi. Mỗi bước ghi số dòng đã thêm và đã sửa vào `dwh.EtlLog`.
 
-The Olist data is static, so to test this I added a `@cutoff` date. It makes the load see only orders up to that date, which looks like data arriving in batches. `08_test_incremental.sql` empties the warehouse and runs six rounds:
+Dữ liệu Olist là dữ liệu tĩnh, nên để kiểm thử tôi thêm tham số ngày `@cutoff`. Nó khiến lần nạp chỉ nhìn thấy các đơn đến ngày đó, giống như dữ liệu đến theo từng đợt. Script `08_test_incremental.sql` xóa sạch warehouse và chạy sáu vòng:
 
-| Round | What happened | FactSales inserted | FactSales updated | Dimensions |
+| Vòng | Việc xảy ra | FactSales thêm | FactSales sửa | Các bảng Dim |
 |---|---|---|---|---|
-| 1 | Orders up to 2017-12-31 | 51,234 | 0 | All loaded (1,096 / 32,951 / 96,096 / 3,095) |
-| 2 | Orders up to 2018-06-30 | 47,075 | 0 | 0 changes |
-| 3 | All orders | 14,341 | 0 | 0 changes |
-| 4 | Nothing new | 0 | 0 | 0 changes |
-| 5 | One price changed in staging | 0 | 1 | 0 changes |
-| 6 | Price changed back | 0 | 1 | 0 changes |
+| 1 | Đơn đến 2017-12-31 | 51,234 | 0 | Nạp đủ (1,096 / 32,951 / 96,096 / 3,095) |
+| 2 | Đơn đến 2018-06-30 | 47,075 | 0 | Không đổi |
+| 3 | Toàn bộ đơn | 14,341 | 0 | Không đổi |
+| 4 | Không có gì mới | 0 | 0 | Không đổi |
+| 5 | Đổi một giá trong staging | 0 | 1 | Không đổi |
+| 6 | Đổi giá về lại | 0 | 1 | Không đổi |
 
-Round 4 is the one I care about most. Running the load again with no new data changes nothing, so it is safe to repeat. After round 6 the fact table has 112,650 rows and a total price of 13,591,643.70, the same as the full rebuild.
+Vòng 4 là vòng tôi quan tâm nhất: chạy lại khi không có dữ liệu mới thì không có gì thay đổi, nên lặp lại bao nhiêu lần cũng an toàn. Sau vòng 6, bảng Fact có 112,650 dòng và tổng giá 13,591,643.70, giống như khi dựng lại hoàn toàn.
 
 ![ETL log](screenshots/incremental_load_log.png)
 
-Limits: the staging tables are still truncated and reloaded each time, so only the warehouse side is incremental. A real source system would need a way to pick up only changed rows, such as a change date or change tracking.
+Giới hạn: các bảng staging vẫn bị xóa và nạp lại mỗi lần, nên chỉ phía warehouse là tăng dần. Với một hệ thống nguồn thật cần có cách chỉ lấy các dòng thay đổi, chẳng hạn cột ngày thay đổi hoặc change tracking.
 
 ## History of customer changes (SCD type 2)
 
-Until now, if a customer's city or state changed, `DimCustomer` would overwrite it and the old value was lost. Last year's sales would then show up under the new state. I changed the dimension to keep history (a slowly changing dimension, type 2).
+Trước đây, nếu thành phố hoặc bang của khách thay đổi thì `DimCustomer` ghi đè và mất giá trị cũ. Khi đó doanh số năm ngoái sẽ bị tính vào bang mới. Tôi đổi dimension này để giữ lịch sử (slowly changing dimension, type 2).
 
-When a customer changes, the old row is closed (`valid_to` is set and `is_current` becomes 0) and a new row is added. `FactSales` links each item to the version that was valid on the purchase date, so old orders keep the old state.
+Khi một khách thay đổi, dòng cũ được đóng lại (`valid_to` được đặt và `is_current` thành 0) và một dòng mới được thêm vào. `FactSales` nối mỗi dòng sản phẩm với phiên bản có hiệu lực vào ngày mua, nên các đơn cũ vẫn giữ bang cũ.
 
-Olist has no real changes over time, so I tested it with a simulated one. `10_test_scd2.sql` takes a customer with several orders, moves their latest order to a made-up state `ZZ`, and loads. This is what it produced for one customer:
+Olist không có thay đổi thật theo thời gian, nên tôi kiểm thử bằng một thay đổi mô phỏng. `10_test_scd2.sql` lấy một khách có nhiều đơn, chuyển đơn mới nhất của khách sang một bang tự đặt là `ZZ`, rồi nạp. Đây là kết quả của một khách:
 
 | customer_key | state | valid_from | valid_to | is_current |
 |---|---|---|---|---|
 | 107 | RJ | 1900-01-01 | 2018-01-13 | 0 |
 | 96097 | ZZ | 2018-01-14 | 9999-12-31 | 1 |
 
-Their order from 2017-07-27 still points to the RJ row and the order from 2018-01-14 points to the ZZ row. Loading again with the same data changes nothing. At the end the script puts staging back and rebuilds the warehouse, so the totals are the same as before: 112,650 rows, 13,591,643.70 and 96,096 customer rows.
+Đơn ngày 2017-07-27 của khách vẫn trỏ tới dòng RJ và đơn ngày 2018-01-14 trỏ tới dòng ZZ. Nạp lại với cùng dữ liệu thì không có gì thay đổi. Cuối script, staging được khôi phục và warehouse được dựng lại, nên tổng số vẫn như trước: 112,650 dòng, 13,591,643.70 và 96,096 dòng khách hàng.
 
-![SCD type 2 result](screenshots/scd2_result.png)
+![Kết quả SCD type 2](screenshots/scd2_result.png)
 
-Two things worth knowing. Some Olist orders have no item rows (cancelled ones, for example) and never reach the fact table, so the test picks a customer whose latest order has items. My first version of the test did not do that, and it showed the dimension working but not the orders moving to the new version. Also, if real changes ever appear, the `Customers` measure should count `customer_unique_id` instead of `customer_key`, because one person can now have several keys.
+Có hai điều đáng biết. Một số đơn Olist không có dòng sản phẩm (ví dụ đơn bị hủy) và không bao giờ vào bảng Fact, nên bài test chọn một khách có đơn mới nhất có sản phẩm. Phiên bản test đầu tiên của tôi không làm vậy, nó chứng minh được dimension chạy đúng nhưng chưa chứng minh được việc đơn hàng chuyển sang phiên bản mới. Ngoài ra, nếu sau này có thay đổi thật thì measure `Customers` nên đếm `customer_unique_id` thay vì `customer_key`, vì một người giờ có thể có nhiều khóa.
 
 ## Payments
 
-Payments are a second fact table, `FactPayments`, next to `FactSales`. An order can have several payments (a card plus a voucher, for example). Joining payments into `FactSales` would repeat every item once per payment and inflate revenue, so one row in `FactPayments` is one payment of an order. It shares `DimDate` and `DimCustomer` with the sales table and adds a small `DimPaymentType`. It has no product or seller, because a payment belongs to an order and not to an item. It also follows the customer versions from the history section.
+Payments là bảng Fact thứ hai, `FactPayments`, đặt cạnh `FactSales`. Một đơn hàng có thể có nhiều lần thanh toán (ví dụ thẻ cộng voucher). Nếu gộp thanh toán vào `FactSales`, mỗi sản phẩm sẽ bị lặp theo số lần thanh toán và doanh thu bị thổi phồng, nên một dòng trong `FactPayments` là một lần thanh toán của một đơn. Bảng này dùng chung `DimDate` và `DimCustomer` với bảng bán hàng và thêm một bảng nhỏ `DimPaymentType`. Nó không có sản phẩm hay người bán vì thanh toán thuộc về đơn hàng chứ không thuộc về từng sản phẩm. Nó cũng nối theo phiên bản khách hàng như mục lịch sử ở trên.
 
-The load reconciles: staging and `FactPayments` both have 103,886 rows and a total of 16,008,872.12.
+Việc load được đối chiếu: staging và `FactPayments` đều có 103,886 dòng và tổng 16,008,872.12.
 
-Checks on the raw payments found a few odd rows, which I kept as they are in the source:
+Kiểm tra dữ liệu thanh toán thô tìm thấy vài dòng lạ, tôi giữ nguyên như trong souce:
 
-| Issue | Rows |
+| Vấn đề | Số dòng |
 |---|---|
-| Payments with a value of 0 | 9 |
-| Missing or `not_defined` payment type | 3 |
-| Installments missing or below 1 | 2 |
-| Orders with no payment row | 1 |
+| Thanh toán có giá trị 0 | 9 |
+| Loại thanh toán thiếu hoặc `not_defined` | 3 |
+| Số kỳ trả góp thiếu hoặc nhỏ hơn 1 | 2 |
+| Đơn hàng không có dòng thanh toán | 1 |
 
-There were no duplicate keys, no payments for unknown orders and no negative values.
+Không có trùng khóa, không có thanh toán của đơn không tồn tại và không có giá trị âm.
 
-**Sales against payments.** For the 98,665 orders that exist in both tables, 98,362 (99.7%) match to the cent between price plus freight and what the customer paid. 264 orders paid more, 39 paid less, and the net difference is about 2,870, roughly 0.02%. Orders paid in more installments paid slightly more on average:
+**Sales so với Payments.** Trong 98,665 đơn có mặt ở cả hai bảng, 98,362 đơn (99.7%) khớp từng đồng giữa giá cộng phí vận chuyển và số tiền khách đã trả. 264 đơn khách trả nhiều hơn, 39 đơn trả ít hơn, chênh lệch ròng khoảng 2,870, tức khoảng 0.02%. Các đơn trả góp nhiều kỳ hơn trung bình trả nhiều hơn một chút:
 
-| Installments | Orders | Average difference |
+| Số kỳ trả góp | Số đơn | Chênh lệch trung bình |
 |---|---|---|
 | 1 | 47,823 | 0.00% |
-| 2 to 6 | 38,761 | 0.03% |
-| 7 or more | 12,081 | 0.12% |
+| 2 đến 6 | 38,761 | 0.03% |
+| 7 trở lên | 12,081 | 0.12% |
 
-That fits installment interest, but the amounts are tiny, so I would not call it proven. I do not have an explanation for the 39 orders that paid less.
+Điều này phù hợp với lãi trả góp, nhưng số tiền rất nhỏ nên tôi không coi là đã chứng minh. Tôi chưa có lời giải thích cho 39 đơn trả ít hơn.
 
-**The bigger gap.** Total payments (16.01M) are about 165k above sales plus freight (15.84M). Nearly all of that, 162,592, comes from 775 orders that have payments but no item rows: 603 `unavailable`, 164 `canceled` and 8 in other states (`created`, `invoiced`, `shipped`). Those orders never reach `FactSales`. One order has items but no payment.
+**Khoảng chênh lớn hơn.** Tổng thanh toán (16.01M) cao hơn doanh số cộng phí vận chuyển (15.84M) khoảng 165 nghìn. Gần như toàn bộ, 162,592, đến từ 775 đơn có thanh toán nhưng không có dòng sản phẩm: 603 đơn `unavailable`, 164 đơn `canceled` và 8 đơn ở các trạng thái khác (`created`, `invoiced`, `shipped`). Các đơn này không bao giờ vào `FactSales`. Có một đơn có sản phẩm nhưng không có thanh toán.
 
-Because of this, payments cannot be sliced by product category or seller. They can only be sliced by what both fact tables share: date, customer, and payment type.
+Vì vậy, thanh toán không thể lọc theo danh mục sản phẩm hay người bán. Chỉ lọc được theo những gì hai bảng Fact cùng có: ngày, khách hàng và loại thanh toán.
 
 ## Power BI model and measures
 
-The model has the fact table in the middle and four one-to-many relationships coming from the dimensions. `DimDate` is marked as a date table. Key columns are hidden so report users only see fields that make sense.
+Mô hình có hai bảng Fact (`FactSales` và `FactPayments`) và các quan hệ một-nhiều đi ra từ các bảng Dim. Hai bảng Fact không nối trực tiếp với nhau, chỉ gặp nhau qua các Dim dùng chung. `DimDate` được đánh dấu là bảng ngày. Các cột khóa được ẩn để người dùng báo cáo chỉ thấy những trường có ý nghĩa.
 
-Measures live in their own `_Measures` table:
+Các measure nằm trong một bảng riêng `_Measures`:
 
 - Total Sales, Total Freight, Total Orders, Items Sold, Customers
 - Avg Order Value
 - Sales LY, Sales YoY %, Sales YTD
+- Total Paid, Payments, Paid Orders, Avg Installments, Sales incl Freight (cho trang Payments)
 
-"Total Sales" is the item price only. Freight is a separate measure.
+"Total Sales" chỉ là giá sản phẩm. Phí vận chuyển là một measure riêng.
 
-## The dashboard
+## Dashboard
 
-The overview page has four KPI cards, monthly sales by year, top 10 product categories, and top 10 states. Year and category slicers filter everything, and clicking a bar cross-filters the other visuals.
+Trang tổng quan có bốn thẻ KPI, doanh số theo tháng và theo năm, top 10 danh mục sản phẩm và top 10 bang. Hai slicer năm và danh mục lọc tất cả, và bấm vào một cột sẽ lọc chéo các biểu đồ còn lại.
 
-The report is filtered to **January 2017 – August 2018**. There are only a few months of data in 2016, and the dataset stops in the middle of 2018, so year-over-year numbers for those years would be misleading. That filter is why the dashboard shows 13.54M while the raw total is 13.59M.
+Báo cáo được lọc từ **tháng 1/2017 đến tháng 8/2018**. Năm 2016 chỉ có vài tháng dữ liệu và bộ dữ liệu dừng ở giữa năm 2018, nên so sánh cùng kỳ năm trước của các giai đoạn đó sẽ gây hiểu nhầm. Đó là lý do dashboard hiển thị 13.54M trong khi tổng thô là 13.59M.
 
-Customers show as 95K on the dashboard against 96,096 rows in `DimCustomer`. The difference comes from customers whose orders have no item rows, so they never reach the fact table.
+Số khách hàng hiển thị 95K trên dashboard so với 96,096 dòng trong `DimCustomer`. Chênh lệch này đến từ những khách có đơn không có dòng sản phẩm, nên họ không bao giờ vào bảng Fact.
 
-A second page, **Payments**, shows total paid, number of payments, paid orders and average installments, split by payment type and by number of installments, plus total paid against sales plus freight by month. It has the same date filter. For that period the page shows 15,944,480.57 over 103,520 payments, which matches the same query run in SQL.
+Trang thứ hai, **Payments**, hiển thị tổng tiền đã thanh toán, số lần thanh toán, số đơn đã thanh toán và số kỳ trả góp trung bình, chia theo loại thanh toán và theo số kỳ trả góp, cùng với tổng thanh toán so với doanh số cộng phí vận chuyển theo tháng. Trang này có cùng bộ lọc ngày. Với giai đoạn đó, trang hiển thị 15,944,480.57 trên 103,520 lần thanh toán, khớp với cùng câu truy vấn chạy bằng SQL.
 
-![Payments page](screenshots/dashboard_payments.png)
+![Trang Payments](screenshots/dashboard_payments.png)
 
-Credit cards are about 74% of the payments (76,537 of 103,520) and about 78% of the money (12.5M of 15.9M). They are also the only type with installments: 3.5 on average, while boleto, voucher and debit card are always 1. Around half of all payments are made in one installment.
+Thẻ tín dụng chiếm khoảng 74% số lần thanh toán (76,537 trên 103,520) và khoảng 78% số tiền (12.5M trên 15.9M). Đây cũng là loại duy nhất có trả góp: trung bình 3.5 kỳ, trong khi boleto, voucher và debit card luôn là 1 kỳ. Khoảng một nửa số lần thanh toán là trả một lần.
 
-There is no product category slicer on this page. A payment belongs to an order and not to an item, so it cannot be filtered by category.
+Trang này không có slicer danh mục sản phẩm. Một khoản thanh toán thuộc về đơn hàng chứ không thuộc về sản phẩm, nên không lọc được theo danh mục.
 
 ## Performance
 
-I ran Performance Analyzer on the overview page. The DAX queries take 12 to 14 ms each, and the slowest visual finished in about 130 ms in total. The model was already small and simple, so I did not do any tuning beyond hiding unused columns. I would rather report that than make up a before and after number.
+Tôi chạy Performance Analyzer trên trang tổng quan. Mỗi truy vấn DAX mất 12 đến 14 ms, và visual chậm nhất hiển thị xong trong khoảng 130 ms. Mô hình đã nhỏ và đơn giản sẵn nên tôi không tối ưu thêm gì ngoài việc ẩn các cột không dùng. Tôi thà báo cáo đúng như vậy còn hơn bịa ra một con số trước và sau.
 
 ![Performance Analyzer](screenshots/performance_analyzer.png)
 
 ## Run it yourself
 
-You need a local SQL Server instance (Express is fine) with the `sqlcmd` tool, and Power BI Desktop to open the report.
+Bạn cần một SQL Server cài trên máy (bản Express là đủ) có công cụ `sqlcmd`, và Power BI Desktop để mở báo cáo.
 
-**The quick way (Windows)**
+**Cách nhanh (Windows)**
 
-1. Clone the repo. Put it on a plain drive path such as `C:\projects`, not in Desktop or Documents. SQL Server reads the CSV files itself, and its service account often has no access to personal folders.
-2. Open `run_load.bat`. If your instance is not called `localhost\SQLEXPRESS`, change the `SERVER` line at the top.
-3. Double-click `run_load.bat`.
+1. Clone repo. Đặt nó ở một đường dẫn ổ đĩa đơn giản như `C:\projects`, không để trong Desktop hay Documents. SQL Server tự đọc các file CSV, và tài khoản dịch vụ của nó thường không có quyền vào thư mục cá nhân.
+2. Mở `run_load.bat`. Nếu instance của bạn không tên là `localhost\SQLEXPRESS`, sửa dòng `SERVER` ở đầu file.
+3. Bấm đúp `run_load.bat`.
 
-The script finds the `archive` folder next to itself, so there are no paths to edit. It builds the database, loads the CSV files, runs the quality checks and fills the warehouse with a full rebuild. At the end it prints the fact table row count and total price. You should see **112650** rows and **13591643.70**.
+Script tự tìm thư mục `archive` nằm cạnh nó nên không phải sửa đường dẫn nào. Nó tạo database, nạp các file CSV, chạy kiểm tra chất lượng và nạp warehouse bằng cách dựng lại toàn bộ. Cuối cùng nó in số dòng của bảng Fact và tổng giá. Bạn sẽ thấy **112650** dòng và **13591643.70**. Nếu một bước lỗi, cửa sổ sẽ dừng lại và hiện thông báo lỗi.
 
 **Step by step**
 
-If you prefer to run the scripts yourself in SSMS, run the files in `sql/` in this order:
+Nếu muốn tự chạy các script trong SSMS, chạy các file trong thư mục `sql/` theo thứ tự:
 
-| Script | What it does |
+| Script | Việc làm |
 |---|---|
-| `01_create_database.sql` | Creates the `OlistDW` database and the `stg` and `dwh` schemas |
-| `02_create_staging.sql` | Creates the staging tables |
-| `03_load_staging.sql` | Loads the CSV files. Turn on SQLCMD Mode (Query menu) and set the `DataPath` line at the top to your `archive` folder. |
-| `04_data_quality_checks.sql` | Returns the result of each check |
-| `05_create_dwh_tables.sql` | Creates the star schema tables |
-| `06_load_dwh.sql` | Creates the full load procedures |
-| `07_incremental_load.sql` | Creates the ETL log table and the incremental (MERGE) load procedures |
-| `08_test_incremental.sql` | Optional test of the incremental load. It empties the warehouse first. |
-| `09_scd2_dimcustomer.sql` | Adds history tracking (SCD type 2) to `DimCustomer` and updates the load procedures |
-| `10_test_scd2.sql` | Optional test of the history tracking. It rebuilds the warehouse when it finishes. |
-| `11_payments.sql` | Creates `DimPaymentType`, `FactPayments` and their load procedures, and adds them to the full and incremental loads |
-| `12_payments_checks.sql` | Checks the raw payments and compares payments with sales |
+| `01_create_database.sql` | Tạo database `OlistDW` và hai schema `stg`, `dwh` |
+| `02_create_staging.sql` | Tạo các bảng staging |
+| `03_load_staging.sql` | Nạp các file CSV. Bật SQLCMD Mode (menu Query) và đặt dòng `DataPath` ở đầu file thành đường dẫn tới thư mục `archive` của bạn. |
+| `04_data_quality_checks.sql` | Trả về kết quả từng phép kiểm tra |
+| `05_create_dwh_tables.sql` | Tạo các bảng star schema |
+| `06_load_dwh.sql` | Tạo các procedure nạp toàn bộ |
+| `07_incremental_load.sql` | Tạo bảng log ETL và các procedure nạp tăng dần (MERGE) |
+| `08_test_incremental.sql` | Kiểm thử tùy chọn cho nạp tăng dần. Nó xóa sạch warehouse trước. |
+| `09_scd2_dimcustomer.sql` | Thêm theo dõi lịch sử (SCD type 2) cho `DimCustomer` và cập nhật các procedure nạp |
+| `10_test_scd2.sql` | Kiểm thử tùy chọn cho theo dõi lịch sử. Nó dựng lại warehouse khi chạy xong. |
+| `11_payments.sql` | Tạo `DimPaymentType`, `FactPayments` và các procedure nạp, rồi đưa chúng vào cả nạp toàn bộ lẫn nạp tăng dần |
+| `12_payments_checks.sql` | Kiểm tra dữ liệu thanh toán thô và so sánh thanh toán với doanh số |
 
-Then run `EXEC dwh.usp_Load_All;` for a full load, or `EXEC dwh.usp_Load_Incremental;` to sync only what changed.
+Sau đó chạy `EXEC dwh.usp_Load_All;` để nạp toàn bộ, hoặc `EXEC dwh.usp_Load_Incremental;` để chỉ đồng bộ phần thay đổi.
 
-**The report**
+**Reports**
 
-Open `powerbi/olist_sales.pbix`. The data is already stored inside the file, so you can look around without a database. To refresh it, go to Transform data, then Data source settings, and point it to your own server.
+Mở `powerbi/olist_sales.pbix`. Dữ liệu đã nằm sẵn trong file nên bạn xem được mà không cần database. Muốn làm mới dữ liệu, vào Transform data, rồi Data source settings và trỏ tới server của bạn.
 
-**If something goes wrong**
+**Nếu có sự cố**
 
-- "Operating system error code 5" means SQL Server cannot read the folder. Move the repo to a path like `C:\projects`.
-- "Operating system error code 32" means a CSV file is open in another program. Close it and run the script again. The load truncates the staging tables first, so re-running is safe.
+- "Operating system error code 5" nghĩa là SQL Server không đọc được thư mục. Chuyển repo sang đường dẫn như `C:\projects`.
+- "Operating system error code 32" nghĩa là một file CSV đang mở trong chương trình khác. Đóng nó lại và chạy lại script. Lần nạp xóa các bảng staging trước nên chạy lại là an toàn.
+- Nếu bạn chạy `03_load_staging.sql` trực tiếp trong SSMS mà quên bật SQLCMD Mode hoặc quên đặt `DataPath`, lệnh sẽ báo không tìm thấy đường dẫn `$(DataPath)` và các bảng staging đã bị xóa sẽ trống. Chạy bằng `run_load.bat` để tránh lỗi này.
 
 ## Repository layout
 
 ```
-archive/        the 7 CSV files used by the project
-sql/            scripts 01 to 12
-powerbi/        the Power BI report (olist_sales.pbix)
-screenshots/    star schema, dashboard, performance, ETL log and SCD results
-run_load.bat    builds everything from scratch
+archive/        7 file CSV mà dự án sử dụng
+sql/            các script 01 đến 12
+powerbi/        báo cáo Power BI (olist_sales.pbix)
+screenshots/    kết quả: star schema, dashboard, hiệu năng, nhật ký ETL, SCD
+run_load.bat    dựng toàn bộ từ đầu
 ```
-
-## What I would add next
-
-- A delivery performance page (late deliveries, average days to deliver)
 
 ## Tools
 
@@ -232,4 +230,4 @@ SQL Server Express 2025, T-SQL, SSMS, Power BI Desktop, DAX, draw.io, Git
 
 ## Contact
 
-Le Kha · [LinkedIn](https://linkedin.com/in/khapytago) · lekha19991999@gmail.com
+Lê Kha · [LinkedIn](https://linkedin.com/in/khapytago) · lekha19991999@gmail.com
