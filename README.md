@@ -36,7 +36,7 @@ File CSV  ->  schema stg  ->  kiểm tra chất lượng  ->  schema dwh (star) 
 
 ## Star schema
 
-![Star schema](screenshots/star_schema.png)
+![Star schema](screenshots/star_schema_v2.png)
 
 Một dòng trong `FactSales` là một sản phẩm trong một đơn hàng. Tôi chọn mức chi tiết này trước tiên và mọi thứ còn lại đi theo nó.
 
