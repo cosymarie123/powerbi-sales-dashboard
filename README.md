@@ -1,9 +1,5 @@
 # Olist Sales Dashboard
 
-A small end-to-end BI project: raw CSV files go into SQL Server, get checked and reshaped into a star schema with T-SQL, and end up in a Power BI dashboard.
-
-I built it to practice the part of data work I enjoy most, which is getting messy source data into a shape that people can trust and use for reporting. My day job is Oracle EBS (PL/SQL and reporting), so I wanted a project outside of Oracle that uses SQL Server and Power BI.
-
 ![Dashboard overview](screenshots/dashboard_overview.png)
 
 ## The data
