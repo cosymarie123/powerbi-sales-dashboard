@@ -6,6 +6,8 @@ USE OlistDW;
 GO
 
 -- Start from an empty warehouse
+IF OBJECT_ID('dwh.FactPayments') IS NOT NULL DELETE FROM dwh.FactPayments;
+IF OBJECT_ID('dwh.DimPaymentType') IS NOT NULL DELETE FROM dwh.DimPaymentType;
 DELETE FROM dwh.FactSales;
 DELETE FROM dwh.DimDate;
 DELETE FROM dwh.DimProduct;

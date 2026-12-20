@@ -7,6 +7,7 @@ DROP TABLE IF EXISTS stg.order_items;
 DROP TABLE IF EXISTS stg.products;
 DROP TABLE IF EXISTS stg.sellers;
 DROP TABLE IF EXISTS stg.category_translation;
+DROP TABLE IF EXISTS stg.order_payments;
 GO
 
 CREATE TABLE stg.customers (
@@ -60,5 +61,13 @@ CREATE TABLE stg.sellers (
 CREATE TABLE stg.category_translation (
     product_category_name         NVARCHAR(100),
     product_category_name_english NVARCHAR(100)
+);
+
+CREATE TABLE stg.order_payments (
+    order_id             NVARCHAR(50),
+    payment_sequential   NVARCHAR(10),
+    payment_type         NVARCHAR(30),
+    payment_installments NVARCHAR(10),
+    payment_value        NVARCHAR(30)
 );
 GO

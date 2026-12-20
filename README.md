@@ -10,7 +10,7 @@ I built it to practice the part of data work I enjoy most, which is getting mess
 
 I used the [Brazilian E-Commerce Public Dataset by Olist](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce) from Kaggle. It covers roughly 100k orders placed between 2016 and 2018.
 
-The dataset has 9 files and I used 6 of them. Those 6 are included in the `archive` folder so the project runs right after cloning:
+The dataset has 9 files and I used 7 of them. Those 7 are included in the `archive` folder so the project runs right after cloning:
 
 | File | Rows |
 |---|---|
@@ -20,8 +20,9 @@ The dataset has 9 files and I used 6 of them. Those 6 are included in the `archi
 | olist_products_dataset.csv | 32,951 |
 | olist_sellers_dataset.csv | 3,095 |
 | product_category_name_translation.csv | 71 |
+| olist_order_payments_dataset.csv | 103,886 |
 
-I left out payments, reviews and geolocation. Payments have a different grain (one order can have several payments), and mixing them into the sales table would double count revenue unless I modeled them separately. I may add that later.
+I left out reviews and geolocation. Payments are used too, but as a second fact table and not inside the sales table (see the Payments section).
 
 The data belongs to Olist and is shared on Kaggle under the CC BY-NC-SA 4.0 license, so it is used here for learning only and not for commercial purposes.
 
@@ -48,6 +49,8 @@ One row in `FactSales` is one item in one order. I picked that grain first and e
 - `DimProduct`: product id, English category name, weight
 - `DimCustomer`: one row per real customer, or one row per version if their city or state changed (see the history section)
 - `DimSeller`: seller id, city, state
+- `FactPayments`: one row per payment of an order, sharing `DimDate` and `DimCustomer` with `FactSales` (see the Payments section)
+- `DimPaymentType`: credit card, boleto, voucher, debit card
 
 One detail worth knowing: in this dataset `customer_id` is created per order, so the same person can have several. `customer_unique_id` identifies the actual customer, so that is what `DimCustomer` uses. City and state come from the customer's most recent order.
 
@@ -106,6 +109,37 @@ Their order from 2017-07-27 still points to the RJ row and the order from 2018-0
 
 Two things worth knowing. Some Olist orders have no item rows (cancelled ones, for example) and never reach the fact table, so the test picks a customer whose latest order has items. My first version of the test did not do that, and it showed the dimension working but not the orders moving to the new version. Also, if real changes ever appear, the `Customers` measure should count `customer_unique_id` instead of `customer_key`, because one person can now have several keys.
 
+## Payments
+
+Payments are a second fact table, `FactPayments`, next to `FactSales`. An order can have several payments (a card plus a voucher, for example). Joining payments into `FactSales` would repeat every item once per payment and inflate revenue, so one row in `FactPayments` is one payment of an order. It shares `DimDate` and `DimCustomer` with the sales table and adds a small `DimPaymentType`. It has no product or seller, because a payment belongs to an order and not to an item. It also follows the customer versions from the history section.
+
+The load reconciles: staging and `FactPayments` both have 103,886 rows and a total of 16,008,872.12.
+
+Checks on the raw payments found a few odd rows, which I kept as they are in the source:
+
+| Issue | Rows |
+|---|---|
+| Payments with a value of 0 | 9 |
+| Missing or `not_defined` payment type | 3 |
+| Installments missing or below 1 | 2 |
+| Orders with no payment row | 1 |
+
+There were no duplicate keys, no payments for unknown orders and no negative values.
+
+**Sales against payments.** For the 98,665 orders that exist in both tables, 98,362 (99.7%) match to the cent between price plus freight and what the customer paid. 264 orders paid more, 39 paid less, and the net difference is about 2,870, roughly 0.02%. Orders paid in more installments paid slightly more on average:
+
+| Installments | Orders | Average difference |
+|---|---|---|
+| 1 | 47,823 | 0.00% |
+| 2 to 6 | 38,761 | 0.03% |
+| 7 or more | 12,081 | 0.12% |
+
+That fits installment interest, but the amounts are tiny, so I would not call it proven. I do not have an explanation for the 39 orders that paid less.
+
+**The bigger gap.** Total payments (16.01M) are about 165k above sales plus freight (15.84M). Nearly all of that, 162,592, comes from 775 orders that have payments but no item rows: 603 `unavailable`, 164 `canceled` and 8 in other states (`created`, `invoiced`, `shipped`). Those orders never reach `FactSales`. One order has items but no payment.
+
+Because of this, payments cannot be sliced by product category or seller. They can only be sliced by what both fact tables share: date, customer, and payment type.
+
 ## Power BI model and measures
 
 The model has the fact table in the middle and four one-to-many relationships coming from the dimensions. `DimDate` is marked as a date table. Key columns are hidden so report users only see fields that make sense.
@@ -160,6 +194,8 @@ If you prefer to run the scripts yourself in SSMS, run the files in `sql/` in th
 | `08_test_incremental.sql` | Optional test of the incremental load. It empties the warehouse first. |
 | `09_scd2_dimcustomer.sql` | Adds history tracking (SCD type 2) to `DimCustomer` and updates the load procedures |
 | `10_test_scd2.sql` | Optional test of the history tracking. It rebuilds the warehouse when it finishes. |
+| `11_payments.sql` | Creates `DimPaymentType`, `FactPayments` and their load procedures, and adds them to the full and incremental loads |
+| `12_payments_checks.sql` | Checks the raw payments and compares payments with sales |
 
 Then run `EXEC dwh.usp_Load_All;` for a full load, or `EXEC dwh.usp_Load_Incremental;` to sync only what changed.
 
@@ -175,8 +211,8 @@ Open `powerbi/olist_sales.pbix`. The data is already stored inside the file, so 
 ## Repository layout
 
 ```
-archive/        the 6 CSV files used by the project
-sql/            scripts 01 to 10
+archive/        the 7 CSV files used by the project
+sql/            scripts 01 to 12
 powerbi/        the Power BI report (olist_sales.pbix)
 screenshots/    star schema, dashboard, performance, ETL log and SCD results
 run_load.bat    builds everything from scratch
@@ -184,7 +220,6 @@ run_load.bat    builds everything from scratch
 
 ## What I would add next
 
-- A `FactPayments` table so payment type and installments can be analyzed without double counting
 - A delivery performance page (late deliveries, average days to deliver)
 
 ## Tools

@@ -1,5 +1,7 @@
 USE OlistDW;
 GO
+DROP TABLE IF EXISTS dwh.FactPayments;
+DROP TABLE IF EXISTS dwh.DimPaymentType;
 DROP TABLE IF EXISTS dwh.FactSales;
 DROP TABLE IF EXISTS dwh.DimDate;
 DROP TABLE IF EXISTS dwh.DimProduct;
